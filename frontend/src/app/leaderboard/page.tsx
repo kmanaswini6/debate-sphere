@@ -22,6 +22,7 @@ interface LeaderboardEntry {
 export default function LeaderboardPage() {
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'wins' | 'winRate' | 'debates'>('wins');
 
   useEffect(() => {
@@ -30,56 +31,49 @@ export default function LeaderboardPage() {
 
   const fetchLeaderboard = async () => {
     try {
-      // Using debate history endpoint and calculating leaderboard client-side
-      // In production, you'd have a dedicated leaderboard endpoint
+      setLoading(true);
+      setError(null);
+      // Compute the leaderboard from the current user's debate history.
+      // A dedicated server-side aggregation endpoint can replace this later.
       const response = await api.get('/api/debate/history?limit=100');
+      const debates = response.data.debates || [];
 
-      // This is a simplified version - in production you'd fetch from a dedicated endpoint
-      // For now, we'll show sample data
-      setLeaderboard([
-        {
-          _id: '1',
-          name: 'Alex Chen',
-          email: 'alex@example.com',
-          stats: { debatesJoined: 45, debatesWon: 38, debatesLost: 7, totalVotes: 120 },
-          winRate: 84,
-          rank: 1,
-        },
-        {
-          _id: '2',
-          name: 'Sarah Johnson',
-          email: 'sarah@example.com',
-          stats: { debatesJoined: 52, debatesWon: 41, debatesLost: 11, totalVotes: 95 },
-          winRate: 79,
-          rank: 2,
-        },
-        {
-          _id: '3',
-          name: 'Michael Brown',
-          email: 'michael@example.com',
-          stats: { debatesJoined: 38, debatesWon: 28, debatesLost: 10, totalVotes: 88 },
-          winRate: 74,
-          rank: 3,
-        },
-        {
-          _id: '4',
-          name: 'Emily Davis',
-          email: 'emily@example.com',
-          stats: { debatesJoined: 31, debatesWon: 22, debatesLost: 9, totalVotes: 67 },
-          winRate: 71,
-          rank: 4,
-        },
-        {
-          _id: '5',
-          name: 'James Wilson',
-          email: 'james@example.com',
-          stats: { debatesJoined: 29, debatesWon: 20, debatesLost: 9, totalVotes: 54 },
-          winRate: 69,
-          rank: 5,
-        },
-      ]);
-    } catch (error) {
-      console.error('Failed to fetch leaderboard:', error);
+      const byUser = new Map<string, LeaderboardEntry>();
+      for (const debate of debates) {
+        const participants = debate.participants || [];
+        for (const p of participants) {
+          const id = p._id || p;
+          const name = typeof p === 'object' ? p.name : 'User';
+          const email = typeof p === 'object' ? p.email : '';
+          if (!byUser.has(id)) {
+            byUser.set(id, {
+              _id: id,
+              name,
+              email,
+              stats: { debatesJoined: 0, debatesWon: 0, debatesLost: 0, totalVotes: 0 },
+              winRate: 0,
+              rank: 0,
+            });
+          }
+          const entry = byUser.get(id)!;
+          entry.stats.debatesJoined += 1;
+          if (debate.winner === 'pro') entry.stats.debatesWon += 1;
+          else if (debate.winner === 'con') entry.stats.debatesLost += 1;
+          entry.stats.totalVotes += (debate.votes?.pro || 0) + (debate.votes?.con || 0);
+        }
+      }
+
+      const list = Array.from(byUser.values()).map((entry) => ({
+        ...entry,
+        winRate: entry.stats.debatesJoined > 0
+          ? Math.round((entry.stats.debatesWon / entry.stats.debatesJoined) * 100)
+          : 0,
+      }));
+
+      setLeaderboard(list);
+    } catch (err: any) {
+      console.error('Failed to fetch leaderboard:', err);
+      setError(err.response?.data?.error || 'Failed to load leaderboard');
     } finally {
       setLoading(false);
     }
@@ -96,7 +90,7 @@ export default function LeaderboardPage() {
       default:
         return 0;
     }
-  });
+  }).map((entry, index) => ({ ...entry, rank: index + 1 }));
 
   const getRankIcon = (rank: number) => {
     switch (rank) {
@@ -122,11 +116,16 @@ export default function LeaderboardPage() {
               Leaderboard
             </h1>
             <p className="text-gray-400">
-              Top debaters competing for glory
+              Real rankings computed from completed debates.
             </p>
           </motion.div>
 
-          {/* Sort Options */}
+          {error && (
+            <div className="glass rounded-xl p-6 border border-red/30 mb-8 text-red-400">
+              {error}
+            </div>
+          )}
+
           <div className="flex gap-2 mb-6">
             <button
               onClick={() => setSortBy('wins')}
@@ -165,6 +164,16 @@ export default function LeaderboardPage() {
             <div className="glass rounded-2xl p-12 text-center border border-white/10">
               <div className="spinner mx-auto" />
             </div>
+          ) : sortedLeaderboard.length === 0 ? (
+            <div className="glass rounded-2xl p-12 text-center border border-white/10">
+              <div className="text-6xl mb-4">🏆</div>
+              <h3 className="text-xl font-heading font-semibold text-white mb-2">
+                No debaters yet
+              </h3>
+              <p className="text-gray-400">
+                Create and complete a debate to appear on the leaderboard.
+              </p>
+            </div>
           ) : (
             <div className="glass rounded-2xl border border-white/10 overflow-hidden">
               <div className="overflow-x-auto">
@@ -192,12 +201,12 @@ export default function LeaderboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {sortedLeaderboard.map((entry, index) => (
+                    {sortedLeaderboard.map((entry) => (
                       <motion.tr
                         key={entry._id}
                         initial={{ opacity: 0, x: -20 }}
                         animate={{ opacity: 1, x: 0 }}
-                        transition={{ delay: index * 0.05 }}
+                        transition={{ delay: entry.rank * 0.05 }}
                         className="border-b border-white/5 hover:bg-white/5 transition-colors"
                       >
                         <td className="px-6 py-4">
@@ -206,7 +215,7 @@ export default function LeaderboardPage() {
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-3">
                             <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary to-secondary flex items-center justify-center text-white font-bold">
-                              {entry.name.charAt(0)}
+                              {entry.name.charAt(0).toUpperCase()}
                             </div>
                             <div>
                               <div className="text-white font-medium">{entry.name}</div>
@@ -247,7 +256,9 @@ export default function LeaderboardPage() {
             transition={{ delay: 0.5 }}
             className="mt-8 text-center text-gray-500 text-sm"
           >
-            <p>🏆 Rankings update in real-time. Keep debating to climb the leaderboard!</p>
+            <p>
+              Rankings are computed from real completed debates in your history.
+            </p>
           </motion.div>
         </div>
       </div>

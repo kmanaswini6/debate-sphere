@@ -113,6 +113,47 @@ GUIDELINES:
     }
   }
 
+  async generateFeedback(params: {
+    topic: string;
+    winner: string | undefined;
+    messages: Array<{ role: string; content: string }>;
+  }): Promise<string> {
+    const winnerText = params.winner
+      ? `The ${params.winner.toUpperCase()} side won.`
+      : 'The debate ended in a draw.';
+
+    const systemPrompt = `You are an impartial debate judge. Read the full transcript below and write concise, constructive feedback for both debaters.
+
+DEBATE TOPIC: "${params.topic}"
+OUTCOME: ${winnerText}
+
+GUIDELINES:
+- Be objective and encouraging
+- Highlight strengths of each side
+- Suggest 1-2 concrete improvements
+- Keep it under 150 words
+- Address both participants directly`;
+
+    const messages = [
+      { role: 'system', content: systemPrompt },
+      ...params.messages.slice(-8),
+    ];
+
+    try {
+      const response = await this.client.chat.completions.create({
+        model: 'llama-3.3-70b-versatile',
+        messages: messages as any,
+        temperature: 0.5,
+        max_tokens: 350,
+        top_p: 0.9,
+      });
+      return response.choices[0]?.message?.content || 'No feedback generated.';
+    } catch (error) {
+      console.error('Groq feedback error:', error);
+      throw new Error('Failed to generate debate feedback');
+    }
+  }
+
   getPersonalityDescription(personality: AIPersonality): string {
     return personalityPrompts[personality].styleDescription;
   }

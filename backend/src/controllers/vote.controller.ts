@@ -31,41 +31,52 @@ export const submitVote = async (req: AuthRequest, res: Response): Promise<void>
       return;
     }
 
-    // Check if user already voted
-    const existingVote = await Vote.findOne({ userId, debateId });
-    if (existingVote) {
-      // Update existing vote
-      existingVote.selectedSide = selectedSide;
-      await existingVote.save();
-
-      // Update vote counts
-      await updateVoteCounts(debateId);
-
-      res.json({
-        message: 'Vote updated successfully',
-        vote: existingVote,
-      });
+    // Only participants can vote
+    const isParticipant = debate.participants.some((p: any) => p.toString() === userId);
+    if (!isParticipant) {
+      res.status(403).json({ error: 'Not a participant of this debate' });
       return;
     }
 
-    // Create new vote
-    const vote = await Vote.create({
-      userId,
-      debateId,
-      selectedSide,
+    // Only active debates can be voted on
+    if (debate.status !== 'active') {
+      res.status(400).json({ error: 'Debate is not active' });
+      return;
+    }
+
+    // Check if user already voted
+    const existingVote = await Vote.findOne({ userId, debateId });
+    const isNewVote = !existingVote;
+
+    if (existingVote) {
+      // Change existing vote; totalVotes must NOT be incremented again
+      existingVote.selectedSide = selectedSide;
+      await existingVote.save();
+    } else {
+      // Create new vote
+      await Vote.create({
+        userId,
+        debateId,
+        selectedSide,
+      });
+
+      // Update user stats exactly once per voter
+      await User.findByIdAndUpdate(userId, {
+        $inc: { 'stats.totalVotes': 1 },
+      });
+    }
+
+    // Recompute vote counts from Vote collection
+    const proVotes = await Vote.countDocuments({ debateId, selectedSide: 'pro' });
+    const conVotes = await Vote.countDocuments({ debateId, selectedSide: 'con' });
+    await Debate.findByIdAndUpdate(debateId, {
+      'votes.pro': proVotes,
+      'votes.con': conVotes,
     });
 
-    // Update user stats
-    await User.findByIdAndUpdate(userId, {
-      $inc: { 'stats.totalVotes': 1 },
-    });
-
-    // Update vote counts
-    await updateVoteCounts(debateId);
-
-    res.status(201).json({
-      message: 'Vote submitted successfully',
-      vote,
+    res.status(isNewVote ? 201 : 200).json({
+      message: isNewVote ? 'Vote submitted successfully' : 'Vote updated successfully',
+      votes: { pro: proVotes, con: conVotes },
     });
   } catch (error) {
     console.error('Submit vote error:', error);
@@ -85,6 +96,12 @@ export const getDebateVotes = async (req: Request, res: Response): Promise<void>
     }
 
     const { debateId } = req.params;
+
+    const debate = await Debate.findById(debateId);
+    if (!debate) {
+      res.status(404).json({ error: 'Debate not found' });
+      return;
+    }
 
     const proVotes = await Vote.countDocuments({ debateId, selectedSide: 'pro' });
     const conVotes = await Vote.countDocuments({ debateId, selectedSide: 'con' });
@@ -106,17 +123,4 @@ export const getDebateVotes = async (req: Request, res: Response): Promise<void>
     console.error('Get votes error:', error);
     res.status(500).json({ error: 'Failed to get vote counts' });
   }
-};
-
-/**
- * Update vote counts in debate document
- */
-const updateVoteCounts = async (debateId: string): Promise<void> => {
-  const proVotes = await Vote.countDocuments({ debateId, selectedSide: 'pro' });
-  const conVotes = await Vote.countDocuments({ debateId, selectedSide: 'con' });
-
-  await Debate.findByIdAndUpdate(debateId, {
-    'votes.pro': proVotes,
-    'votes.con': conVotes,
-  });
 };

@@ -28,6 +28,7 @@ export interface IDebate {
   messages: IMessage[];
   status: DebateStatus;
   winner?: 'pro' | 'con' | 'draw';
+  feedback?: string;
   votes: {
     pro: number;
     con: number;

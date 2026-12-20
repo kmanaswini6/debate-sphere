@@ -9,6 +9,13 @@ import { AuthRequest } from '../middleware/auth.middleware';
 const ROUND_ORDER: DebateRound[] = ['opening', 'rebuttal', 'crossfire', 'closing'];
 
 /**
+ * Check whether the authenticated user is a participant of the debate.
+ */
+function isParticipant(debate: any, userId: string): boolean {
+  return debate.participants.some((p: any) => p.toString() === userId);
+}
+
+/**
  * Create a new debate
  */
 export const createDebate = async (req: AuthRequest, res: Response): Promise<void> => {
@@ -19,7 +26,7 @@ export const createDebate = async (req: AuthRequest, res: Response): Promise<voi
       return;
     }
 
-    const { topic, mode, proSideUserIds, conSideUserIds, aiPersonality } = req.body;
+    const { topic, mode, aiPersonality } = req.body;
     const userId = req.user?.userId;
 
     if (!userId) {
@@ -27,22 +34,20 @@ export const createDebate = async (req: AuthRequest, res: Response): Promise<voi
       return;
     }
 
+    // Only user-vs-ai is supported in this simplified core; creator is PRO,
+    // AI opponent is CON. Remove mass-assignment of arbitrary user IDs.
     const participants = [userId];
-
-    // Add other user participants if provided
-    if (proSideUserIds && Array.isArray(proSideUserIds)) {
-      participants.push(...proSideUserIds.filter((id: string) => id !== userId));
-    }
-    if (conSideUserIds && Array.isArray(conSideUserIds)) {
-      participants.push(...conSideUserIds.filter((id: string) => id !== userId));
-    }
+    const aiPersonalityValue = (['logical', 'emotional', 'diplomatic', 'aggressive'].includes(aiPersonality))
+      ? aiPersonality as AIPersonality
+      : 'logical';
 
     const debate = await Debate.create({
       topic,
-      mode,
+      mode: mode === 'user-vs-ai' ? 'user-vs-ai' : mode,
       participants,
-      proSide: proSideUserIds || (mode === 'ai-vs-ai' ? [] : [userId]),
-      conSide: conSideUserIds || (mode === 'ai-vs-ai' ? [] : []),
+      proSide: [userId],
+      conSide: [],
+      aiPersonality: aiPersonalityValue,
       currentRound: 'opening',
       roundStartTime: new Date(),
       votes: { pro: 0, con: 0 },
@@ -61,7 +66,7 @@ export const createDebate = async (req: AuthRequest, res: Response): Promise<voi
     res.status(201).json({
       message: 'Debate created successfully',
       debate: populatedDebate,
-      aiPersonality: aiPersonality || 'logical',
+      aiPersonality: aiPersonalityValue,
     });
   } catch (error) {
     console.error('Create debate error:', error);
@@ -117,7 +122,7 @@ export const getDebateHistory = async (req: AuthRequest, res: Response): Promise
 };
 
 /**
- * Get a specific debate by ID
+ * Get a specific debate by ID (participants only)
  */
 export const getDebateById = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
@@ -128,6 +133,8 @@ export const getDebateById = async (req: AuthRequest, res: Response): Promise<vo
     }
 
     const { id } = req.params;
+    const userId = req.user?.userId;
+
     const debate = await Debate.findById(id)
       .populate('participants', 'name email')
       .populate('proSide', 'name email')
@@ -135,6 +142,11 @@ export const getDebateById = async (req: AuthRequest, res: Response): Promise<vo
 
     if (!debate) {
       res.status(404).json({ error: 'Debate not found' });
+      return;
+    }
+
+    if (!userId || !isParticipant(debate, userId)) {
+      res.status(403).json({ error: 'Not a participant of this debate' });
       return;
     }
 
@@ -176,8 +188,19 @@ export const addArgument = async (req: AuthRequest, res: Response): Promise<void
       return;
     }
 
+    if (!isParticipant(debate, userId)) {
+      res.status(403).json({ error: 'Not a participant of this debate' });
+      return;
+    }
+
     if (debate.status !== 'active') {
       res.status(400).json({ error: 'Debate is not active' });
+      return;
+    }
+
+    // Speaker must match the creator's side: creator is pro, AI is con.
+    if (speaker !== 'pro') {
+      res.status(403).json({ error: 'You can only submit arguments for your own side' });
       return;
     }
 
@@ -219,13 +242,35 @@ export const getAIResponse = async (req: AuthRequest, res: Response): Promise<vo
     }
 
     const { id } = req.params;
-    const { side, personality = 'logical' } = req.body;
+    const { personality } = req.body;
+    const userId = req.user?.userId;
+
+    if (!userId) {
+      res.status(401).json({ error: 'User not authenticated' });
+      return;
+    }
 
     const debate = await Debate.findById(id);
     if (!debate) {
       res.status(404).json({ error: 'Debate not found' });
       return;
     }
+
+    if (!isParticipant(debate, userId)) {
+      res.status(403).json({ error: 'Not a participant of this debate' });
+      return;
+    }
+
+    if (debate.status !== 'active') {
+      res.status(400).json({ error: 'Debate is not active' });
+      return;
+    }
+
+    // AI always argues the opposite side of the creator (creator is PRO).
+    const aiSide = 'con';
+    const personalityValue = (['logical', 'emotional', 'diplomatic', 'aggressive'].includes(personality))
+      ? personality as AIPersonality
+      : debate.aiPersonality || 'logical';
 
     // Build conversation history
     const conversationHistory = debate.messages.map(msg => ({
@@ -236,15 +281,15 @@ export const getAIResponse = async (req: AuthRequest, res: Response): Promise<vo
     // Generate AI response
     const response = await groqService.generateResponse({
       topic: debate.topic,
-      side,
+      side: aiSide,
       round: debate.currentRound,
-      personality: personality as AIPersonality,
+      personality: personalityValue,
       conversationHistory,
     });
 
     // Add AI message to debate
     debate.messages.push({
-      speaker: side,
+      speaker: aiSide,
       content: response,
       round: debate.currentRound,
       timestamp: new Date(),
@@ -262,6 +307,7 @@ export const getAIResponse = async (req: AuthRequest, res: Response): Promise<vo
       message: 'AI response generated',
       debate: updatedDebate,
       aiResponse: response,
+      side: aiSide,
     });
   } catch (error) {
     console.error('AI response error:', error);
@@ -270,7 +316,7 @@ export const getAIResponse = async (req: AuthRequest, res: Response): Promise<vo
 };
 
 /**
- * Update debate status
+ * Update debate status (complete/abandon)
  */
 export const updateDebateStatus = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
@@ -295,33 +341,65 @@ export const updateDebateStatus = async (req: AuthRequest, res: Response): Promi
       return;
     }
 
+    if (!isParticipant(debate, userId)) {
+      res.status(403).json({ error: 'Not a participant of this debate' });
+      return;
+    }
+
+    // Idempotency: do not re-run completion logic twice
+    if (debate.status === 'completed' && status === 'completed') {
+      res.json({
+        message: 'Debate already completed',
+        debate: await Debate.findById(id).populate('participants', 'name email'),
+      });
+      return;
+    }
+
     debate.status = status;
     if (winner) {
       debate.winner = winner;
     }
 
-    await debate.save();
+    // Idempotent stat updates: only increment when newly completed
+    if (status === 'completed') {
+      if (winner && winner !== 'draw') {
+        const winningSide = winner === 'pro' ? debate.proSide : debate.conSide;
+        const losingSide = winner === 'pro' ? debate.conSide : debate.proSide;
 
-    // Update user stats if debate is completed
-    if (status === 'completed' && winner && winner !== 'draw') {
-      const winningSide = winner === 'pro' ? debate.proSide : debate.conSide;
-      const losingSide = winner === 'pro' ? debate.conSide : debate.proSide;
+        for (const participantId of winningSide) {
+          await User.findByIdAndUpdate(participantId, {
+            $inc: { 'stats.debatesWon': 1 },
+          });
+        }
 
-      for (const participantId of winningSide) {
-        await User.findByIdAndUpdate(participantId, {
-          $inc: { 'stats.debatesWon': 1 },
-        });
+        for (const participantId of losingSide) {
+          await User.findByIdAndUpdate(participantId, {
+            $inc: { 'stats.debatesLost': 1 },
+          });
+        }
       }
 
-      for (const participantId of losingSide) {
-        await User.findByIdAndUpdate(participantId, {
-          $inc: { 'stats.debatesLost': 1 },
+      // Generate meaningful AI feedback for the completed debate
+      try {
+        const messages = debate.messages.map((msg: any) => ({
+          role: msg.speaker,
+          content: msg.content,
+        }));
+        debate.feedback = await groqService.generateFeedback({
+          topic: debate.topic,
+          winner,
+          messages,
         });
+      } catch (feedbackError) {
+        console.error('Feedback generation failed:', feedbackError);
+        debate.feedback = 'Feedback could not be generated.';
       }
     }
 
+    await debate.save();
+
     res.json({
-      message: 'Debate status updated',
+      message: `Debate ${status}`,
       debate: await Debate.findById(id).populate('participants', 'name email'),
     });
   } catch (error) {
@@ -352,6 +430,16 @@ export const getNextRound = async (req: AuthRequest, res: Response): Promise<voi
     const debate = await Debate.findById(id);
     if (!debate) {
       res.status(404).json({ error: 'Debate not found' });
+      return;
+    }
+
+    if (!isParticipant(debate, userId)) {
+      res.status(403).json({ error: 'Not a participant of this debate' });
+      return;
+    }
+
+    if (debate.status !== 'active') {
+      res.status(400).json({ error: 'Debate is not active' });
       return;
     }
 

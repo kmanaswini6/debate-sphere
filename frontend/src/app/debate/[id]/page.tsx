@@ -6,27 +6,44 @@ import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { useDebate } from '@/context/DebateContext';
 import { debateAPI } from '@/lib/api';
-import { ROUND_ORDER, ROUND_LABELS, ROUND_DURATIONS, formatTime } from '@/lib/utils';
 import toast from 'react-hot-toast';
 import Navbar from '@/components/layout/Navbar';
 import DebateStage from '@/components/debate/DebateStage';
 import ArgumentList from '@/components/debate/ArgumentList';
 import VotingPanel from '@/components/debate/VotingPanel';
 import RoundTimer from '@/components/debate/RoundTimer';
+import { ROUND_ORDER, ROUND_LABELS, ROUND_DURATIONS, formatTime } from '@/lib/utils';
 
 export default function DebatePage() {
   const params = useParams();
   const router = useRouter();
   const { isAuthenticated, loading: authLoading } = useAuth();
-  const { currentDebate, joinDebate, leaveDebate, isConnected, sendMessage, requestAIResponse, advanceRound, submitVote, votes } = useDebate();
+  const {
+    currentDebate,
+    joinDebate,
+    loadDebate,
+    leaveDebate,
+    isConnected,
+    sendMessage,
+    requestAIResponse,
+    advanceRound,
+    submitVote,
+    votes,
+  } = useDebate();
 
   const [loading, setLoading] = useState(true);
   const [debateError, setDebateError] = useState<string | null>(null);
   const [argumentText, setArgumentText] = useState('');
   const [submittingArgument, setSubmittingArgument] = useState(false);
   const [requestingAI, setRequestingAI] = useState(false);
-  const [selectedSide, setSelectedSide] = useState<'pro' | 'con'>('pro');
+  const [submittingVote, setSubmittingVote] = useState(false);
+  const [submittingStatus, setSubmittingStatus] = useState(false);
+  const [selectedWinner, setSelectedWinner] = useState<'pro' | 'con' | 'draw' | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Simplified core: user is always PRO, AI is always CON.
+  const USER_SIDE: 'pro' | 'con' = 'pro';
+  const AI_SIDE: 'pro' | 'con' = 'con';
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -39,7 +56,7 @@ export default function DebatePage() {
       setDebateError(null);
       // REST-first load (see DebateContext.loadDebate). On failure show an
       // error with retry instead of hanging on "Loading Debate..." forever.
-      joinDebate(params.id).catch((error) => {
+      loadDebate(params.id).catch((error) => {
         console.error('Failed to load debate:', error);
         setDebateError(error.response?.data?.error || 'Failed to load debate. Is the backend running?');
         setLoading(false);
@@ -68,7 +85,7 @@ export default function DebatePage() {
 
     setSubmittingArgument(true);
     try {
-      await sendMessage(argumentText.trim(), selectedSide);
+      await sendMessage(argumentText.trim(), USER_SIDE);
       setArgumentText('');
       toast.success('Argument submitted!');
     } catch (error: any) {
@@ -84,8 +101,8 @@ export default function DebatePage() {
 
     setRequestingAI(true);
     try {
-      await requestAIResponse(selectedSide);
-      toast.success('AI response generated!');
+      await requestAIResponse(AI_SIDE);
+      toast.success('AI rebuttal generated!');
     } catch (error: any) {
       console.error('AI response error:', error);
       toast.error(error.response?.data?.error || 'Failed to get AI response');
@@ -95,6 +112,8 @@ export default function DebatePage() {
   };
 
   const handleAdvanceRound = async () => {
+    if (!currentDebate) return;
+
     try {
       await advanceRound();
       toast.success('Round advanced!');
@@ -106,21 +125,35 @@ export default function DebatePage() {
 
   const handleVote = async (side: 'pro' | 'con') => {
     try {
+      setSubmittingVote(true);
       await submitVote(side);
       toast.success('Vote submitted!');
     } catch (error: any) {
       console.error('Vote error:', error);
       toast.error(error.response?.data?.error || 'Failed to submit vote');
+    } finally {
+      setSubmittingVote(false);
     }
   };
 
-  if (authLoading || loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="spinner" />
-      </div>
-    );
-  }
+  const handleCompleteDebate = async () => {
+    if (!currentDebate) return;
+
+    setSubmittingStatus(true);
+    try {
+      await debateAPI.updateStatus(currentDebate._id, {
+        status: 'completed',
+        winner: selectedWinner!,
+      });
+
+      toast.success('Debate completed!');
+    } catch (error: any) {
+      console.error('Complete debate error:', error);
+      toast.error(error.response?.data?.error || error.message || 'Failed to complete debate');
+    } finally {
+      setSubmittingStatus(false);
+    }
+  };
 
   if (debateError && !currentDebate) {
     return (
@@ -139,7 +172,7 @@ export default function DebatePage() {
                 setDebateError(null);
                 setLoading(true);
                 if (params.id && typeof params.id === 'string') {
-                  joinDebate(params.id).catch((error) => {
+                  loadDebate(params.id).catch((error: any) => {
                     console.error('Failed to load debate:', error);
                     setDebateError(error.response?.data?.error || 'Failed to load debate. Is the backend running?');
                     setLoading(false);
@@ -151,6 +184,14 @@ export default function DebatePage() {
             </button>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  if (authLoading || loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="spinner" />
       </div>
     );
   }
@@ -194,7 +235,7 @@ export default function DebatePage() {
                   {currentDebate.topic}
                 </h1>
                 <div className="flex items-center gap-4 text-sm text-gray-400">
-                  <span className="capitalize">{currentDebate.mode.replace('-', ' vs ')}</span>
+                  <span className="capitalize">User vs AI</span>
                   <span>•</span>
                   <span className="flex items-center gap-2">
                     <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-green-500' : 'bg-gray-500'}`} />
@@ -233,8 +274,8 @@ export default function DebatePage() {
               {/* Debate Stage */}
               <DebateStage
                 debate={currentDebate}
-                selectedSide={selectedSide}
-                onSideChange={setSelectedSide}
+                selectedSide={USER_SIDE}
+                onSideChange={() => {}}
               />
 
               {/* Arguments */}
@@ -252,39 +293,16 @@ export default function DebatePage() {
                   className="glass rounded-2xl p-6 border border-white/10"
                 >
                   <form onSubmit={handleSendMessage} className="space-y-4">
-                    <div className="flex items-center gap-3 mb-4">
-                      <span className="text-sm text-gray-400">Your side:</span>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedSide('pro')}
-                          className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                            selectedSide === 'pro'
-                              ? 'bg-pro text-white'
-                              : 'bg-white/5 text-gray-400 hover:bg-white/10'
-                          }`}
-                        >
-                          Pro
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedSide('con')}
-                          className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                            selectedSide === 'con'
-                              ? 'bg-con text-white'
-                              : 'bg-white/5 text-gray-400 hover:bg-white/10'
-                          }`}
-                        >
-                          Con
-                        </button>
-                      </div>
+                    <div className="flex items-center justify-between mb-4">
+                      <span className="text-sm text-gray-400">You are <span className="text-pro font-bold">PRO</span></span>
+                      <span className="text-sm text-gray-400">AI is <span className="text-con font-bold">CON</span></span>
                     </div>
 
                     <div className="flex gap-3">
                       <textarea
                         value={argumentText}
                         onChange={(e) => setArgumentText(e.target.value)}
-                        placeholder={`Enter your ${selectedSide} argument...`}
+                        placeholder={`Enter your PRO argument...`}
                         className="flex-1 px-4 py-3 bg-white/5 border border-primary/20 rounded-lg focus:outline-none focus:border-primary text-text dark:text-white placeholder-gray-500 resize-none"
                         rows={3}
                         required
@@ -295,11 +313,9 @@ export default function DebatePage() {
                       <button
                         type="submit"
                         disabled={submittingArgument}
-                        className={`btn-primary px-6 py-3 disabled:opacity-50 disabled:cursor-not-allowed ${
-                          selectedSide === 'pro' ? 'btn-pro' : 'btn-con'
-                        }`}
+                        className="btn-primary px-6 py-3 disabled:opacity-50 disabled:cursor-not-allowed btn-pro"
                       >
-                        {submittingArgument ? 'Submitting...' : `Submit ${selectedSide} Argument`}
+                        {submittingArgument ? 'Submitting...' : 'Submit PRO Argument'}
                       </button>
 
                       <button
@@ -308,7 +324,7 @@ export default function DebatePage() {
                         disabled={requestingAI || !isDebateActive}
                         className="btn-primary px-6 py-3 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        {requestingAI ? 'Generating...' : '🤖 Ask AI'}
+                        {requestingAI ? 'Generating...' : '🤖 Ask AI for Rebuttal'}
                       </button>
 
                       <button
@@ -321,6 +337,55 @@ export default function DebatePage() {
                       </button>
                     </div>
                   </form>
+                </motion.div>
+              )}
+
+              {/* Complete Debate Dialog (triggered by button below) */}
+              {isDebateActive && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.95 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="glass rounded-2xl p-8 border border-secondary/30"
+                >
+                  <h3 className="text-xl font-heading font-bold text-white mb-4">
+                    Finish Debate
+                  </h3>
+                  <p className="text-gray-400 mb-4">
+                    Select the winner and close the debate. AI-generated feedback will be provided.
+                  </p>
+                  <div className="flex gap-3 mb-4">
+                    <button
+                      onClick={() => setSelectedWinner('pro')}
+                      className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                        selectedWinner === 'pro' ? 'bg-pro text-white' : 'bg-white/5 text-gray-400 hover:bg-white/10'
+                      }`}
+                    >
+                      PRO Wins
+                    </button>
+                    <button
+                      onClick={() => setSelectedWinner('con')}
+                      className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                        selectedWinner === 'con' ? 'bg-con text-white' : 'bg-white/5 text-gray-400 hover:bg-white/10'
+                      }`}
+                    >
+                      AI Wins
+                    </button>
+                    <button
+                      onClick={() => setSelectedWinner('draw')}
+                      className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
+                        selectedWinner === 'draw' ? 'bg-secondary text-white' : 'bg-white/5 text-gray-400 hover:bg-white/10'
+                      }`}
+                    >
+                      Draw
+                    </button>
+                  </div>
+                  <button
+                    onClick={handleCompleteDebate}
+                    disabled={!selectedWinner || submittingStatus}
+                    className="btn-primary w-full py-3 disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    {submittingStatus ? 'Completing...' : `Complete Debate (${selectedWinner?.toUpperCase() || 'Select Winner'})`}
+                  </button>
                 </motion.div>
               )}
 
@@ -341,9 +406,15 @@ export default function DebatePage() {
                         currentDebate.winner === 'pro' ? 'text-pro' :
                         currentDebate.winner === 'con' ? 'text-con' : 'text-gray-400'
                       }`}>
-                        {currentDebate.winner.toUpperCase()}
+                        {currentDebate.winner === 'pro' ? 'You (PRO)' : currentDebate.winner === 'con' ? 'AI (CON)' : 'Draw'}
                       </span>
                     </p>
+                  )}
+                  {currentDebate.feedback && (
+                    <div className="glass rounded-xl p-6 border border-white/10 mb-6 text-left">
+                      <h4 className="text-lg font-heading font-bold text-white mb-2">Feedback</h4>
+                      <p className="text-gray-300 whitespace-pre-wrap">{currentDebate.feedback}</p>
+                    </div>
                   )}
                   <p className="text-gray-400">
                     Thank you for participating in this debate.
@@ -358,7 +429,7 @@ export default function DebatePage() {
               <VotingPanel
                 votes={votes}
                 onVote={handleVote}
-                disabled={!isDebateActive}
+                disabled={!isDebateActive || submittingVote}
               />
 
               {/* Round Info */}
@@ -382,7 +453,7 @@ export default function DebatePage() {
                 <div className="space-y-3 text-sm">
                   <div className="flex justify-between">
                     <span className="text-gray-400">Mode</span>
-                    <span className="text-white capitalize">{currentDebate.mode}</span>
+                    <span className="text-white capitalize">User vs AI</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-gray-400">Created</span>

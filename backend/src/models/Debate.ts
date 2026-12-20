@@ -13,9 +13,13 @@ export interface IMessage {
   sentiment?: string;
 }
 
+export type AIPersonality = 'logical' | 'emotional' | 'diplomatic' | 'aggressive';
+
 export interface IDebate extends Document {
   topic: string;
   mode: DebateMode;
+  aiPersonality: AIPersonality;
+  feedback?: string;
   participants: mongoose.Types.ObjectId[];
   proSide: mongoose.Types.ObjectId[];
   conSide: mongoose.Types.ObjectId[];
@@ -48,6 +52,11 @@ const debateSchema = new Schema<IDebate>({
     enum: ['user-vs-ai', 'ai-vs-ai', 'user-vs-user'],
     required: true
   },
+  aiPersonality: {
+    type: String,
+    enum: ['logical', 'emotional', 'diplomatic', 'aggressive'],
+    default: 'logical',
+  },
   participants: [{ type: Schema.Types.ObjectId, ref: 'User' }],
   proSide: [{ type: Schema.Types.ObjectId, ref: 'User' }],
   conSide: [{ type: Schema.Types.ObjectId, ref: 'User' }],
@@ -58,6 +67,7 @@ const debateSchema = new Schema<IDebate>({
     default: 'active'
   },
   winner: { type: String, enum: ['pro', 'con', 'draw'] },
+  feedback: { type: String },
   votes: {
     pro: { type: Number, default: 0 },
     con: { type: Number, default: 0 },
