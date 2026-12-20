@@ -5,7 +5,8 @@ import React from 'react';
 import { AuthProvider } from '@/context/AuthContext';
 import { DebateProvider } from '@/context/DebateContext';
 import { Toaster } from 'react-hot-toast';
-import Navbar from '@/components/layout/Navbar';
+// NOTE: Navbar is intentionally NOT rendered here. Every page renders its own
+// <Navbar/>; rendering one here too produced two stacked fixed navbars.
 
 export default function Providers({
     children,
@@ -15,7 +16,6 @@ export default function Providers({
     return (
         <AuthProvider>
             <DebateProvider>
-                <Navbar />
                 <main className="min-h-screen">{children}</main>
                 <Toaster
                     position="top-right"

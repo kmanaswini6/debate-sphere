@@ -4,8 +4,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import { io, Socket } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { api } from '@/lib/api';
-import { Round } from '@/lib/utils';
-import { IDebate, IMessage, DebateRound } from '@/types/debate';
+import { IDebate, DebateRound } from '@/types/debate';
 
 interface DebateContextType {
   currentDebate: IDebate | null;
@@ -13,6 +12,7 @@ interface DebateContextType {
   participantCount: number;
   spectatorCount: number;
   joinDebate: (debateId: string) => Promise<void>;
+  loadDebate: (debateId: string) => Promise<void>;
   leaveDebate: () => void;
   sendMessage: (content: string, speaker: 'pro' | 'con') => Promise<void>;
   requestAIResponse: (side: 'pro' | 'con', personality?: string) => Promise<void>;
@@ -91,10 +91,22 @@ export function DebateProvider({ children }: { children: React.ReactNode }) {
     return cleanup;
   }, [initializeSocket]);
 
-  const joinDebate = async (debateId: string) => {
-    if (!socket || !user) return;
+  // Primary load path: REST. Socket.IO is best-effort presence/relay only —
+  // the debate page must render without it. Previously currentDebate was set
+  // only by the socket 'debate:state' event, and a dropped join (socket not
+  // ready yet) left the page on "Loading Debate..." forever with no fallback.
+  const loadDebate = async (debateId: string) => {
+    const response = await api.get(`/api/debate/${debateId}`);
+    setCurrentDebate(response.data.debate);
+    setVotes(response.data.debate.votes || { pro: 0, con: 0 });
+  };
 
-    socket.emit('debate:join', { debateId, userId: user.uid });
+  const joinDebate = async (debateId: string) => {
+    await loadDebate(debateId);
+
+    if (socket && user) {
+      socket.emit('debate:join', { debateId, userId: user.uid });
+    }
   };
 
   const leaveDebate = useCallback(() => {
@@ -105,7 +117,7 @@ export function DebateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const sendMessage = async (content: string, speaker: 'pro' | 'con') => {
-    if (!currentDebate || !socket) return;
+    if (!currentDebate) return;
 
     const message = {
       speaker,
@@ -115,17 +127,26 @@ export function DebateProvider({ children }: { children: React.ReactNode }) {
       isAI: false,
     };
 
-    await api.post(`/api/debate/${currentDebate._id}/argument`, message);
-    socket.emit('debate:argument', { debateId: currentDebate._id, message });
+    // Apply the REST response so the sender sees their own argument. The old
+    // code discarded it and relied on the socket broadcast, which the backend
+    // sends to everyone EXCEPT the sender (socket.service.ts socket.to(...)).
+    const response = await api.post(`/api/debate/${currentDebate._id}/argument`, message);
+    setCurrentDebate(response.data.debate);
+
+    if (socket) {
+      socket.emit('debate:argument', { debateId: currentDebate._id, message });
+    }
   };
 
   const requestAIResponse = async (side: 'pro' | 'con', personality?: string) => {
     if (!currentDebate) return;
 
+    // AI generation is slower than ordinary requests: allow 60s here while
+    // the shared axios instance keeps a shorter default timeout.
     const response = await api.post(`/api/debate/${currentDebate._id}/respond`, {
       side,
       personality,
-    });
+    }, { timeout: 60_000 });
 
     const newMessage = response.data.debate.messages[response.data.debate.messages.length - 1];
 
@@ -183,6 +204,7 @@ export function DebateProvider({ children }: { children: React.ReactNode }) {
     participantCount,
     spectatorCount,
     joinDebate,
+    loadDebate,
     leaveDebate,
     sendMessage,
     requestAIResponse,

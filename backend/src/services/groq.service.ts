@@ -62,7 +62,9 @@ export class GroqService {
     if (!apiKey) {
       console.warn('⚠️  GROQ_API_KEY not configured. AI responses will not work.');
     }
-    this.client = new Groq({ apiKey: apiKey || '' });
+    // timeout/maxRetries: bound a hung Groq call so the HTTP request fails
+    // with a 500 the UI can surface instead of hanging indefinitely.
+    this.client = new Groq({ apiKey: apiKey || '', timeout: 30_000, maxRetries: 1 });
   }
 
   async generateResponse(params: {

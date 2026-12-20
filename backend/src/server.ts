@@ -1,8 +1,12 @@
+// Load .env BEFORE any other module is evaluated. groq.service.ts constructs
+// its client singleton at import time (services/groq.service.ts:128), so
+// dotenv.config() placed after the imports (the old line 17) was too late for
+// GROQ_API_KEY whenever the key existed only in the .env file.
+import 'dotenv/config';
 import express, { Application } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
-import dotenv from 'dotenv';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import { connectDB } from './config/database';
@@ -13,8 +17,6 @@ import voteRoutes from './routes/vote.routes';
 import { rateLimiter } from './middleware/rateLimit.middleware';
 import { errorHandler } from './middleware/error.middleware';
 import { initializeSocket } from './services/socket.service';
-
-dotenv.config();
 
 const app: Application = express();
 const httpServer = createServer(app);

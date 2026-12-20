@@ -1,24 +1,32 @@
-import { getAuth, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, getIdToken, onAuthStateChanged } from 'firebase/auth';
+import { signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, getIdToken, onAuthStateChanged } from 'firebase/auth';
 import { auth, googleProvider } from './firebase';
 
 const AUTH_TOKEN_KEY = 'debatesphere_auth_token';
 
+const hasWindow = () => typeof window !== 'undefined';
+
 export const getToken = async (): Promise<string | null> => {
   const user = auth.currentUser;
   if (user) {
+    // getIdToken() returns the cached token while valid and refreshes it
+    // automatically once expired — this is what the axios interceptor needs.
     const token = await getIdToken(user);
-    localStorage.setItem(AUTH_TOKEN_KEY, token);
+    if (hasWindow()) {
+      localStorage.setItem(AUTH_TOKEN_KEY, token);
+    }
     return token;
   }
-  return localStorage.getItem(AUTH_TOKEN_KEY);
+  return hasWindow() ? localStorage.getItem(AUTH_TOKEN_KEY) : null;
 };
 
 export const getAuthToken = (): string | null => {
-  return localStorage.getItem(AUTH_TOKEN_KEY);
+  return hasWindow() ? localStorage.getItem(AUTH_TOKEN_KEY) : null;
 };
 
 export const clearAuthToken = (): void => {
-  localStorage.removeItem(AUTH_TOKEN_KEY);
+  if (hasWindow()) {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+  }
 };
 
 export const signInWithGoogle = async () => {

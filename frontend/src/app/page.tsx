@@ -4,6 +4,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
+import Navbar from '@/components/layout/Navbar';
 
 const features = [
   {
@@ -60,7 +61,7 @@ const itemVariants = {
 };
 
 const HomePage: React.FC = () => {
-  const { user, isAuthenticated } = useAuth();
+  const { isAuthenticated } = useAuth();
   const router = useRouter();
 
   const handleStartDebate = () => {
@@ -73,6 +74,7 @@ const HomePage: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-background flex flex-col items-center justify-center text-text">
+      <Navbar />
       <section className="relative min-h-screen flex items-center justify-center overflow-hidden debate-stage">
         {/* Background effects */}
         <div className="absolute inset-0 overflow-hidden">
@@ -151,7 +153,7 @@ const HomePage: React.FC = () => {
           </motion.div>
 
           <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-            {features.map((feature, index) => (
+            {features.map((feature) => (
               <motion.div
                 key={feature.title}
                 variants={itemVariants}

@@ -1,6 +1,6 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import { validationResult } from 'express-validator';
-import { Debate, IDebate, DebateRound } from '../models/Debate';
+import { Debate, DebateRound } from '../models/Debate';
 import { User } from '../models/User';
 import { groqService, AIPersonality } from '../services/groq.service';
 import { getRoomStats } from '../services/socket.service';

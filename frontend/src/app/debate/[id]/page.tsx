@@ -21,6 +21,7 @@ export default function DebatePage() {
   const { currentDebate, joinDebate, leaveDebate, isConnected, sendMessage, requestAIResponse, advanceRound, submitVote, votes } = useDebate();
 
   const [loading, setLoading] = useState(true);
+  const [debateError, setDebateError] = useState<string | null>(null);
   const [argumentText, setArgumentText] = useState('');
   const [submittingArgument, setSubmittingArgument] = useState(false);
   const [requestingAI, setRequestingAI] = useState(false);
@@ -33,8 +34,16 @@ export default function DebatePage() {
       return;
     }
 
-    if (params.id && typeof params.id === 'string') {
-      joinDebate(params.id);
+    if (params.id && typeof params.id === 'string' && isAuthenticated) {
+      setLoading(true);
+      setDebateError(null);
+      // REST-first load (see DebateContext.loadDebate). On failure show an
+      // error with retry instead of hanging on "Loading Debate..." forever.
+      joinDebate(params.id).catch((error) => {
+        console.error('Failed to load debate:', error);
+        setDebateError(error.response?.data?.error || 'Failed to load debate. Is the backend running?');
+        setLoading(false);
+      });
     }
 
     return () => {
@@ -109,6 +118,39 @@ export default function DebatePage() {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="spinner" />
+      </div>
+    );
+  }
+
+  if (debateError && !currentDebate) {
+    return (
+      <div className="min-h-screen">
+        <Navbar />
+        <div className="pt-24 flex items-center justify-center">
+          <div className="text-center">
+            <div className="text-6xl mb-4">⚠️</div>
+            <h2 className="text-2xl font-heading font-bold text-white mb-2">
+              Couldn&apos;t load this debate
+            </h2>
+            <p className="text-gray-400 mb-6">{debateError}</p>
+            <button
+              className="btn-primary px-6 py-3"
+              onClick={() => {
+                setDebateError(null);
+                setLoading(true);
+                if (params.id && typeof params.id === 'string') {
+                  joinDebate(params.id).catch((error) => {
+                    console.error('Failed to load debate:', error);
+                    setDebateError(error.response?.data?.error || 'Failed to load debate. Is the backend running?');
+                    setLoading(false);
+                  });
+                }
+              }}
+            >
+              Retry
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

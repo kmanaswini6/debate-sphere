@@ -6,7 +6,9 @@ import { Round, ROUND_ORDER, ROUND_DURATIONS, formatTime, ROUND_LABELS } from '@
 
 interface RoundTimerProps {
   currentRound: Round;
-  roundStartTime?: string;
+  // IDebate.roundStartTime is string | Date (types/debate.ts:36); the debate
+  // page passes it straight through, so the prop must accept both.
+  roundStartTime?: string | Date;
   onRoundEnd?: () => void;
 }
 
